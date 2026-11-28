@@ -4,12 +4,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,12 +22,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,9 +55,18 @@ fun DashboardScreen(
     var nowTime by remember { mutableStateOf(LocalTime.now()) }
     var today by remember { mutableStateOf(LocalDate.now()) }
     var manualOverride by remember { mutableStateOf<Boolean?>(null) }
-    var stats by remember { mutableStateOf(repo.loadCachedStats()) }
+    var stats by remember { mutableStateOf(repo.loadLocalStats()) }
     var notes by remember { mutableStateOf(repo.loadNotes()) }
     var noteDraft by remember { mutableStateOf("") }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    // Prevent auto-focus & keyboard popup on launch
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     // 1-second clock ticker + auto StandBy Night at 10:00 PM (22:00 - 06:00)
     LaunchedEffect(Unit) {
@@ -63,11 +77,11 @@ fun DashboardScreen(
         }
     }
 
-    // Poll optional laptop companion every 15 seconds
+    // Poll tablet UsageStats + optional laptop companion every 10 seconds
     LaunchedEffect(Unit) {
         while (true) {
-            stats = repo.fetchLaptopStats()
-            delay(15_000L)
+            stats = repo.fetchCombinedStats()
+            delay(10_000L)
         }
     }
 
@@ -86,10 +100,10 @@ fun DashboardScreen(
         nowTime.format(DateTimeFormatter.ofPattern("a", Locale.getDefault()))
     }
     val dateStr = remember(today) {
-        today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault()))
+        today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -97,7 +111,17 @@ fun DashboardScreen(
                     colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom)
                 )
             )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
     ) {
+        val isFullScreen = maxWidth >= 820.dp
+        val isCompact = maxWidth < 520.dp
+
         // Ambient glowing orbs behind glass cards
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
@@ -123,8 +147,8 @@ fun DashboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = if (isCompact) 12.dp else 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // TOP HERO BAR: Clock + Date (Left) | AMIT Logo (Center) | Status Pills (Right)
             Row(
@@ -134,36 +158,40 @@ fun DashboardScreen(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = timeStr,
-                            fontSize = 36.sp,
+                            fontSize = if (isCompact) 26.sp else 32.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.textPrimary,
                             letterSpacing = (-0.5).sp
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = amPmStr,
-                            fontSize = 15.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.textSecondary,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                    if (!isCompact) {
+                        Text(
+                            text = dateStr,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(bottom = 5.dp)
                         )
                     }
-                    Text(
-                        text = dateStr,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
                 }
 
                 Box(
-                    modifier = Modifier.weight(0.6f),
+                    modifier = Modifier.weight(0.55f),
                     contentAlignment = Alignment.Center
                 ) {
                     AmitWordmark(color = palette.textPrimary.copy(alpha = 0.9f))
@@ -171,21 +199,17 @@ fun DashboardScreen(
 
                 Row(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusPill(
-                        label = "Fire TV",
-                        dotColor = palette.statusGreen,
-                        palette = palette,
-                        onClick = { repo.openFireTvRemote() }
-                    )
-                    StatusPill(
-                        label = if (stats.isLaptopLive) "Laptop On" else "Laptop Off",
-                        dotColor = if (stats.isLaptopLive) palette.statusBlue else palette.textSecondary,
-                        palette = palette,
-                        onClick = {}
-                    )
+                    if (isFullScreen) {
+                        StatusPill(
+                            label = if (stats.isLaptopLive) "Laptop On" else "Laptop Off",
+                            dotColor = if (stats.isLaptopLive) palette.statusBlue else palette.textSecondary,
+                            palette = palette,
+                            onClick = {}
+                        )
+                    }
                     GlassPillButton(
                         text = if (isNight) "StandBy Night" else "Auto • Dusk",
                         palette = palette,
@@ -196,31 +220,30 @@ fun DashboardScreen(
                 }
             }
 
-            // MAIN 3-COLUMN BENTO GRID
+            // ADAPTIVE BENTO GRID (3-Col in Full-Screen, 2-Col in Split-Screen)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // LEFT COLUMN: Full-Height Fire TV Hub Card (Option A)
-                FireTvHubCard(
-                    palette = palette,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    onOpenRemote = { repo.openFireTvRemote() },
-                    onOpenSearch = {
-                        repo.openFireTvRemote()
-                    }
-                )
+                if (isFullScreen) {
+                    // LEFT COLUMN (Full-Screen Only): Fire TV Hub Card
+                    FireTvHubCard(
+                        palette = palette,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onOpenRemote = { repo.openFireTvRemote() }
+                    )
+                }
 
-                // CENTER COLUMN: Month Calendar + Gemini & Antigravity Card
+                // CENTER/LEFT COLUMN: Month Calendar + Gemini Tablet Usage
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MonthCalendarCard(
                         today = today,
@@ -233,22 +256,23 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
+                        onGrantPermission = { repo.openUsageAccessSettings() },
                         onOpenGemini = { repo.openGemini() }
                     )
                 }
 
-                // RIGHT COLUMN: Quick Apps Grid + Samsung Notes
+                // RIGHT COLUMN: Quick Apps Grid (with Fire TV) + Samsung Notes
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     QuickAppsCard(
                         palette = palette,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1.05f),
                         onLaunch = { pkg, label, fallback ->
                             repo.launchApp(pkg, label, fallback)
                         }
@@ -259,7 +283,7 @@ fun DashboardScreen(
                         palette = palette,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.9f),
+                            .weight(0.95f),
                         onDraftChange = { noteDraft = it },
                         onAddNote = {
                             val trimmed = noteDraft.trim()
@@ -269,6 +293,8 @@ fun DashboardScreen(
                                 repo.saveNotes(updated)
                                 noteDraft = ""
                             }
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
                         },
                         onOpenSamsungNotes = { repo.openSamsungNotes() }
                     )
@@ -286,10 +312,10 @@ private fun GlassCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(palette.glassSurface)
-            .border(1.dp, palette.glassBorder, RoundedCornerShape(24.dp))
-            .padding(16.dp),
+            .border(1.dp, palette.glassBorder, RoundedCornerShape(22.dp))
+            .padding(14.dp),
         content = content
     )
 }
@@ -307,7 +333,7 @@ private fun StatusPill(
             .background(palette.glassSurface)
             .border(1.dp, palette.glassBorder, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -319,7 +345,7 @@ private fun StatusPill(
         )
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = palette.textPrimary
         )
@@ -343,7 +369,7 @@ private fun GlassPillButton(
     ) {
         Text(
             text = text,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.textPrimary
         )
@@ -354,8 +380,7 @@ private fun GlassPillButton(
 private fun FireTvHubCard(
     palette: DeskHubPalette,
     modifier: Modifier = Modifier,
-    onOpenRemote: () -> Unit,
-    onOpenSearch: () -> Unit
+    onOpenRemote: () -> Unit
 ) {
     GlassCard(palette = palette, modifier = modifier) {
         Row(
@@ -366,7 +391,7 @@ private fun FireTvHubCard(
             Column {
                 Text(
                     text = "Fire TV Stick",
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.textPrimary
                 )
@@ -381,10 +406,9 @@ private fun FireTvHubCard(
 
         Spacer(Modifier.weight(1f))
 
-        // Apple TV-style Touch Ring launching the official Fire TV Remote
         Box(
             modifier = Modifier
-                .size(164.dp)
+                .size(150.dp)
                 .align(Alignment.CenterHorizontally)
                 .clip(CircleShape)
                 .background(palette.pillSurface)
@@ -392,14 +416,14 @@ private fun FireTvHubCard(
                 .clickable(onClick = onOpenRemote),
             contentAlignment = Alignment.Center
         ) {
-            Text("⌃", color = palette.textSecondary, fontSize = 18.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
-            Text("⌄", color = palette.textSecondary, fontSize = 18.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
-            Text("‹", color = palette.textSecondary, fontSize = 20.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp))
-            Text("›", color = palette.textSecondary, fontSize = 20.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp))
+            Text("⌃", color = palette.textSecondary, fontSize = 18.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
+            Text("⌄", color = palette.textSecondary, fontSize = 18.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+            Text("‹", color = palette.textSecondary, fontSize = 20.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 14.dp))
+            Text("›", color = palette.textSecondary, fontSize = 20.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp))
 
             Box(
                 modifier = Modifier
-                    .size(62.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
                     .background(palette.okButtonBg)
                     .clickable(onClick = onOpenRemote),
@@ -416,22 +440,7 @@ private fun FireTvHubCard(
 
         Spacer(Modifier.weight(1f))
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                RemoteActionTile("Open Remote", palette, Modifier.weight(1f), onOpenRemote)
-                RemoteActionTile("TV Search", palette, Modifier.weight(1f), onOpenSearch)
-            }
-            Text(
-                text = "Tip: Use Samsung Split-Screen to keep Fire TV Remote open beside AMIT DeskHub.",
-                fontSize = 11.sp,
-                color = palette.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        RemoteActionTile("Open Fire TV Remote", palette, Modifier.fillMaxWidth(), onOpenRemote)
     }
 }
 
@@ -448,7 +457,7 @@ private fun RemoteActionTile(
             .background(palette.pillSurface)
             .border(1.dp, palette.pillBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -470,7 +479,7 @@ private fun MonthCalendarCard(
     val monthTitle = remember(ym) {
         ym.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()))
     }
-    val firstDayOffset = remember(ym) { ym.atDay(1).dayOfWeek.value % 7 } // Sun=0..Sat=6
+    val firstDayOffset = remember(ym) { ym.atDay(1).dayOfWeek.value % 7 }
     val daysInMonth = remember(ym) { ym.lengthOfMonth() }
     val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
     val headers = listOf("S", "M", "T", "W", "T", "F", "S")
@@ -479,7 +488,7 @@ private fun MonthCalendarCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -510,7 +519,7 @@ private fun MonthCalendarCard(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
 
         val rows = totalCells / 7
         for (r in 0 until rows) {
@@ -533,7 +542,7 @@ private fun MonthCalendarCard(
                         if (isValid) {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(21.dp)
                                     .clip(CircleShape)
                                     .background(if (isToday) palette.calendarHighlight else Color.Transparent),
                                 contentAlignment = Alignment.Center
@@ -558,6 +567,7 @@ private fun GeminiStatsCard(
     stats: GeminiStats,
     palette: DeskHubPalette,
     modifier: Modifier = Modifier,
+    onGrantPermission: () -> Unit,
     onOpenGemini: () -> Unit
 ) {
     GlassCard(palette = palette, modifier = modifier) {
@@ -566,40 +576,53 @@ private fun GeminiStatsCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Gemini & Antigravity",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = stats.statusLabel,
                     fontSize = 11.sp,
-                    color = palette.textSecondary
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            GlassPillButton(
-                text = if (stats.isLaptopLive) "Live" else "Cached",
-                palette = palette,
-                onClick = onOpenGemini
-            )
+            if (!stats.hasUsagePermission) {
+                GlassPillButton(text = "Enable", palette = palette, onClick = onGrantPermission)
+            } else {
+                GlassPillButton(
+                    text = if (stats.isLaptopLive) "Live" else "Tab",
+                    palette = palette,
+                    onClick = onOpenGemini
+                )
+            }
         }
 
         Spacer(Modifier.weight(1f))
 
+        val ringRatio = if (stats.hasUsagePermission) {
+            (stats.tabMinutesToday / 60f).coerceIn(0.05f, 1f)
+        } else {
+            0.05f
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Activity Ring
             Box(
-                modifier = Modifier.size(74.dp),
+                modifier = Modifier.size(68.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = 7.dp.toPx()
+                    val stroke = 6.dp.toPx()
                     val pad = stroke / 2f
                     val arcSize = Size(size.width - stroke, size.height - stroke)
                     drawArc(
@@ -614,7 +637,7 @@ private fun GeminiStatsCard(
                     drawArc(
                         color = palette.accent,
                         startAngle = -90f,
-                        sweepAngle = 360f * (stats.quotaPercent / 100f),
+                        sweepAngle = 360f * ringRatio,
                         useCenter = false,
                         topLeft = Offset(pad, pad),
                         size = arcSize,
@@ -623,13 +646,13 @@ private fun GeminiStatsCard(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "${stats.quotaPercent}%",
+                        text = if (stats.hasUsagePermission) "${stats.tabMinutesToday}m" else "--",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
                     Text(
-                        text = "Quota",
+                        text = "Today",
                         fontSize = 10.sp,
                         color = palette.textSecondary
                     )
@@ -638,40 +661,45 @@ private fun GeminiStatsCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Requests", fontSize = 12.sp, color = palette.textSecondary)
-                    Text("${stats.requestsToday}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Text("Tab Time", fontSize = 12.sp, color = palette.textSecondary)
+                    Text(
+                        text = if (stats.hasUsagePermission) "${stats.tabMinutesToday} min" else "Locked",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Tokens", fontSize = 12.sp, color = palette.textSecondary)
-                    Text(stats.tokensDisplay, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                }
-                // Mini Sparkline
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(22.dp)
-                ) {
-                    val pts = listOf(0.8f, 0.65f, 0.72f, 0.4f, 0.48f, 0.2f, 0.3f, 0.12f)
-                    val p = Path()
-                    pts.forEachIndexed { i, v ->
-                        val x = size.width * (i.toFloat() / (pts.size - 1))
-                        val y = size.height * v
-                        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = p,
-                        color = palette.accent,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    Text("Opens Today", fontSize = 12.sp, color = palette.textSecondary)
+                    Text(
+                        text = if (stats.hasUsagePermission) "${stats.tabOpensToday}x" else "--",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
                     )
+                }
+                if (stats.isLaptopLive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Laptop", fontSize = 12.sp, color = palette.textSecondary)
+                        Text(
+                            text = "${stats.requestsToday} req • ${stats.tokensDisplay}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                    }
                 }
             }
         }
@@ -679,7 +707,7 @@ private fun GeminiStatsCard(
         Spacer(Modifier.weight(1f))
 
         RemoteActionTile(
-            label = "Open Gemini Workspace",
+            label = "Open Gemini",
             palette = palette,
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenGemini
@@ -708,7 +736,7 @@ private fun QuickAppsCard(
             QuickAppItem("Prime", "prime", Color(0xFF00A8E1), "com.amazon.avod.thirdpartyclient", "https://www.primevideo.com"),
             QuickAppItem("Hotstar", "✦", Color(0xFF1D4ED8), "in.startv.hotstar", "https://www.hotstar.com"),
             QuickAppItem("Airtel Xstream", "X", Color(0xFFE40000), "tv.accedo.airtel.wynk", "https://www.airtelxstream.in"),
-            QuickAppItem("Search", "⌕", Color(0xFF475569), "com.amazon.storm.lightning.client.aosp")
+            QuickAppItem("Fire TV", "tv", Color(0xFFEA580C), "com.amazon.storm.lightning.client.aosp")
         )
     }
 
@@ -716,7 +744,7 @@ private fun QuickAppsCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -727,7 +755,7 @@ private fun QuickAppsCard(
                 color = palette.textPrimary
             )
             Text(
-                text = "Instant",
+                text = "Tab Apps",
                 fontSize = 11.sp,
                 color = palette.textSecondary
             )
@@ -749,9 +777,9 @@ private fun QuickAppsCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(palette.pillSurface)
-                                .border(1.dp, palette.pillBorder, RoundedCornerShape(16.dp))
+                                .border(1.dp, palette.pillBorder, RoundedCornerShape(15.dp))
                                 .clickable { onLaunch(app.packageName, app.title, app.fallbackUrl) }
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -759,14 +787,14 @@ private fun QuickAppsCard(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(if (palette.isNight) palette.accentSoft else app.badgeColor),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = app.badge,
-                                    fontSize = if (app.badge.length > 2) 9.sp else 13.sp,
+                                    fontSize = if (app.badge.length > 2) 8.sp else 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (palette.isNight) palette.textPrimary else Color.White
                                 )
@@ -827,7 +855,7 @@ private fun SamsungNotesCard(
                     .clip(RoundedCornerShape(14.dp))
                     .background(palette.pillSurface)
                     .border(1.dp, palette.pillBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
             ) {
                 if (noteDraft.isEmpty()) {
                     Text(
@@ -840,6 +868,8 @@ private fun SamsungNotesCard(
                     value = noteDraft,
                     onValueChange = onDraftChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onAddNote() }),
                     textStyle = TextStyle(
                         color = palette.textPrimary,
                         fontSize = 12.sp
@@ -850,7 +880,7 @@ private fun SamsungNotesCard(
             }
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(palette.pillSurface)
                     .border(1.dp, palette.pillBorder, RoundedCornerShape(12.dp))
